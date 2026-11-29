@@ -26,7 +26,8 @@ p{margin:6px 0}
 .pill.done{background:#dff3e6;color:#1e6b3b}
 .big{font-size:34px;font-weight:800;letter-spacing:.05em}
 .seg{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:6px 0}
-.seg button{padding:0;min-height:48px;font-size:18px;font-weight:700}
+.seg button{padding:0;min-height:48px;font-size:18px;font-weight:700;flex-direction:column;gap:0;line-height:1.2}
+.seg button small{font-size:11px;font-weight:400}
 .seg button.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .weeks{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .weeks button{flex-direction:column;min-height:58px;line-height:1.25;font-size:14px}
@@ -86,7 +87,7 @@ video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 <!-- ホーム -->
 <section class="page on" id="pHome">
   <h1>姿勢研究アプリ（学会版）</h1>
-  <p class="sub">訪問リハビリでの姿勢の可視化研究用。版 2026-11-30a</p>
+  <p class="sub">訪問リハビリでの姿勢の可視化研究用。版 2026-11-30b</p>
 
   <div class="card">
     <h3 style="margin-top:0">対象者</h3>
@@ -144,6 +145,7 @@ video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
   <dl class="explain">
     <dt>頭の前への出かた</dt><dd>横から見て、耳が肩よりどれだけ前にあるかを角度で表したものです。数値が大きいほど、頭が前に出ています。</dd>
     <dt>上半身の前への傾き</dt><dd>横から見て、肩が腰よりどれだけ前にあるかを角度で表したものです。</dd>
+    <dt>上半身の左右の傾き</dt><dd>正面から見て、腰の真ん中から肩の真ん中への線が、まっすぐ上からどちらにどれだけ傾いているかを表したものです。左右は、ご本人から見た左右です。</dd>
     <dt>肩の傾き・骨盤の傾き</dt><dd>正面から見て、左右の高さの差を角度で表したものです。0に近いほど左右がそろっています。</dd>
     <dt>上半身・頭の左右のずれ</dt><dd>正面から見て、腰の真ん中に対して、肩の真ん中や頭が左右にどれだけずれているかを、身長に対する割合で表したものです。</dd>
   </dl>
@@ -160,7 +162,10 @@ video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
   <p>整理番号 <span class="fill"></span>　回 （ 0週 ・ 4週 ・ 8週 ）　記入日 <span class="fill"></span></p>
   <h2>問1　横から見たとき、今のご自分の立ち姿にいちばん近いものを1つ選んで、番号に○をつけてください。</h2>
   <div class="figs" id="figs"></div>
-  <h2>問2　この1か月で、ご自分の姿勢を意識したことはどのくらいありましたか。いちばん近いものに○をつけてください。</h2>
+  <h2>問2　上半身の左右の傾きについて、今のご自分にいちばん近いものを1つ選んで、番号に○をつけてください。</h2>
+  <p class="sub" style="color:#333">図は<b>うしろから見た姿</b>です。図の右側が、あなたの右側です。</p>
+  <div class="figs" id="figsLean"></div>
+  <h2>問3　この1か月で、ご自分の姿勢を意識したことはどのくらいありましたか。いちばん近いものに○をつけてください。</h2>
   <div class="opts">
     <div>1<br>まったく<br>なかった</div><div>2<br>あまり<br>なかった</div><div>3<br>ときどき<br>あった</div><div>4<br>よく<br>あった</div><div>5<br>ほぼ毎日<br>あった</div>
   </div>
@@ -185,7 +190,7 @@ window.addEventListener("error", e => showMsg("エラー：" + e.message, 4000))
 const MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
 const LIB = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const WASM = LIB + "/wasm";
-const VERSION = "2026-11-30a";
+const VERSION = "2026-11-30b";
 // 目標位置（画像の高さに対する割合）と許容範囲
 const TOP = 0.06, BOTTOM = 0.94, TOL = 0.025, CTOL = 0.03;
 const LV_ROLL = 1.0, LV_PITCH = 2.0, YAW_OK = 6, SIDE_OK = 20;
@@ -194,6 +199,7 @@ const WEEK_NOTE = {w0: "結果は見せない", w4: "撮影後に結果を見せ
 // 撮影の順番（0週目は再現性の確認のため2回ずつ。間で立ち位置からやり直す）
 const PLAN = {w0: [["side", 1], ["front", 1], ["side", 2], ["front", 2]], w4: [["side", 1], ["front", 1]], w8: [["side", 1], ["front", 1]]};
 const PLANE = {side: "側面", front: "正面"};
+const LEAN_LABELS = ["左・大", "左・少", "まっすぐ", "右・少", "右・大"];
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
@@ -223,7 +229,7 @@ function save() {
 const IMGS = {}; // 写真はメモリ上だけ：IMGS[id][week][plane+trial] = dataURL
 function sess(id, w) {
   const p = DB.people[id]; p.sessions = p.sessions || {};
-  return p.sessions[w] = p.sessions[w] || {selfPosture: null, selfAware: null, shots: {}, attempts: {}, start: null, end: null};
+  return p.sessions[w] = p.sessions[w] || {selfPosture: null, selfLean: null, selfAware: null, shots: {}, attempts: {}, start: null, end: null};
 }
 const taskKey = (plane, trial) => plane + trial;
 const weekDone = (id, w) => { const s = DB.people[id].sessions?.[w]; return !!s && PLAN[w].every(([pl, t]) => s.shots[taskKey(pl, t)]); };
@@ -279,7 +285,7 @@ function renderSess() {
   $("weeks").innerHTML = Object.keys(WEEKS).map(k => `<button data-w="${k}" class="${k === w ? "on" : ""}">${WEEKS[k]}${weekDone(id, k) ? " ✓" : ""}<span class="sub">${WEEK_NOTE[k]}</span></button>`).join("");
   $("weeks").querySelectorAll("button").forEach(b => b.onclick = () => { curWeek = b.dataset.w; renderSess(); });
 
-  const seg = (name, val) => `<div class="seg" data-f="${name}">${[1, 2, 3, 4, 5].map(n => `<button data-v="${n}" class="${val === n ? "on" : ""}">${n}</button>`).join("")}</div>`;
+  const seg = (name, val, labels) => `<div class="seg" data-f="${name}">${[1, 2, 3, 4, 5].map((n, i) => `<button data-v="${n}" class="${val === n ? "on" : ""}">${n}${labels ? `<small>${labels[i]}</small>` : ""}</button>`).join("")}</div>`;
   const tasks = PLAN[w].map(([pl, t]) => {
     const k = taskKey(pl, t), shot = s.shots[k];
     const retest = w === "w0" && t === 2;
@@ -297,7 +303,8 @@ function renderSess() {
       <h3 style="margin-top:0">① 自己評価（紙のアンケートの回答を入力）</h3>
       <p class="sub">撮影の前に、紙のアンケートに記入してもらいます。質問は読み上げる言葉を変えないでください。</p>
       <p>問1 横から見た立ち姿（図の番号）</p>${seg("selfPosture", s.selfPosture)}
-      <p>問2 この1か月で姿勢を意識した頻度</p>${seg("selfAware", s.selfAware)}
+      <p>問2 上半身の左右の傾き（本人から見た左右）</p>${seg("selfLean", s.selfLean, LEAN_LABELS)}
+      <p>問3 この1か月で姿勢を意識した頻度</p>${seg("selfAware", s.selfAware)}
     </div>
     <div class="card">
       <h3 style="margin-top:0">② 撮影</h3>
@@ -392,7 +399,11 @@ function frontMetrics(P, bodyH) {
   const ls = P(11), rs = P(12), lh = P(23), rh = P(24), nose = P(0);
   const shM = mid(ls, rs), hpM = mid(lh, rh);
   const tiltOf = (a, b) => { const [p, q] = a.x < b.x ? [a, b] : [b, a]; return deg(Math.atan2(q.y - p.y, q.x - p.x)); };
+  // 上半身の左右の傾き：腰の中心→肩の中心の線と鉛直線のなす角。本人の右へ傾くとプラス
+  // （画像上で本人の右がどちらかは、左肩→右肩の向きで判定するので、カメラの左右反転に左右されない）
+  const u = Math.sign(rs.x - ls.x) || 1;
   return {
+    trunkLean: deg(Math.atan2((shM.x - hpM.x) * u, hpM.y - shM.y)),
     shoulder: tiltOf(ls, rs), pelvis: tiltOf(lh, rh),
     trunkLat: (shM.x - hpM.x) / bodyH * 100, headLat: (nose.x - hpM.x) / bodyH * 100,
     pts: {ls, rs, lh, rh, shM, hpM}
@@ -441,7 +452,7 @@ function analyze(r, vw, vh) {
     top: ema(p.top, headTop, k), feetY: ema(p.feetY, feetY, k), baseX: ema(p.baseX, baseX, k),
     yaw: ema(p.yaw, yaw, 0.3), side: ema(p.side, side, 0.3), near, footOk: footVis > 0.5,
     headFwd: ema(p.headFwd, sm.headFwd, k), trunkFwd: ema(p.trunkFwd, sm.trunkFwd, k),
-    shoulder: ema(p.shoulder, fm.shoulder, k), pelvis: ema(p.pelvis, fm.pelvis, k),
+    trunkLean: ema(p.trunkLean, fm.trunkLean, k), shoulder: ema(p.shoulder, fm.shoulder, k), pelvis: ema(p.pelvis, fm.pelvis, k),
     trunkLat: ema(p.trunkLat, fm.trunkLat, k), headLat: ema(p.headLat, fm.headLat, k),
     sp: sm.pts, fp: fm.pts, noseX: lm[0].x, lm: lm.map(q => [r4(q.x), r4(q.y), r4(q.z), r4(q.visibility ?? null)])
   };
@@ -611,7 +622,7 @@ function capture(c) {
     side: task.plane === "side" ? DB.side : null,
     m: task.plane === "side"
       ? {headFwd: r4(st.headFwd), trunkFwd: r4(st.trunkFwd)}
-      : {shoulder: r4(st.shoulder), pelvis: r4(st.pelvis), trunkLat: r4(st.trunkLat), headLat: r4(st.headLat)},
+      : {trunkLean: r4(st.trunkLean), shoulder: r4(st.shoulder), pelvis: r4(st.pelvis), trunkLat: r4(st.trunkLat), headLat: r4(st.headLat)},
     lm: st.lm
   };
   if (weekDone(task.id, task.week)) s.end = Date.now();
@@ -628,7 +639,7 @@ function weekValues(id, w) {
   const s = DB.people[id].sessions?.[w]; if (!s) return null;
   const shots = Object.values(s.shots);
   const avg = (pl, f) => mean(shots.filter(x => x.plane === pl).map(x => x.m[f]));
-  return {headFwd: avg("side", "headFwd"), trunkFwd: avg("side", "trunkFwd"), shoulder: avg("front", "shoulder"),
+  return {headFwd: avg("side", "headFwd"), trunkFwd: avg("side", "trunkFwd"), trunkLean: avg("front", "trunkLean"), shoulder: avg("front", "shoulder"),
     pelvis: avg("front", "pelvis"), trunkLat: avg("front", "trunkLat"), headLat: avg("front", "headLat")};
 }
 function openFb(id, w) {
@@ -639,11 +650,15 @@ function openFb(id, w) {
   const im = IMGS[id]?.[w] || {};
   $("fbImgs").innerHTML = [["side1", "横から"], ["front1", "正面から"]].map(([k, n]) =>
     `<figure><figcaption>${n}</figcaption>${im[k] ? `<img src="${im[k]}" alt="${n}の写真">` : `<p class="sub">この端末で撮影した写真が残っていません（画面を閉じると写真は消えます）。</p>`}</figure>`).join("");
-  const rows = [["頭の前への出かた", "headFwd", "°"], ["上半身の前への傾き", "trunkFwd", "°"], ["肩の傾き", "shoulder", "°"],
-    ["骨盤の傾き", "pelvis", "°"], ["上半身の左右のずれ", "trunkLat", "%"], ["頭の左右のずれ", "headLat", "%"]];
+  const rows = [["頭の前への出かた", "headFwd", "°"], ["上半身の前への傾き", "trunkFwd", "°"], ["上半身の左右の傾き", "trunkLean", "°"],
+    ["肩の傾き", "shoulder", "°"], ["骨盤の傾き", "pelvis", "°"], ["上半身の左右のずれ", "trunkLat", "%"], ["頭の左右のずれ", "headLat", "%"]];
   const absF = new Set(["shoulder", "pelvis", "trunkLat", "headLat"]);
+  const cell = (f, v, u) => {
+    if (f === "trunkLean") return v == null ? "–" : Math.abs(v) < 0.5 ? "ほぼ0°" : `${v > 0 ? "右" : "左"}へ${Math.abs(v).toFixed(1)}°`;
+    return fmt(v != null && absF.has(f) ? Math.abs(v) : v, u);
+  };
   $("fbTable").innerHTML = `<tr><th>項目</th>${ws.map(k => `<th>${WEEKS[k]}</th>`).join("")}</tr>` + rows.map(([n, f, u]) =>
-    `<tr><td>${n}</td>${ws.map(k => { const v = vals[k] && vals[k][f]; return `<td>${fmt(v != null && absF.has(f) ? Math.abs(v) : v, u)}</td>`; }).join("")}</tr>`).join("");
+    `<tr><td>${n}</td>${ws.map(k => `<td>${cell(f, vals[k] && vals[k][f], u)}</td>`).join("")}</tr>`).join("");
   page("pFb"); $("pFb").classList.add("print");
   fbFrom = w;
 }
@@ -666,10 +681,10 @@ function eachShot(fn) {
   }
 }
 $("csvA").onclick = () => {
-  const head = ["id", "week", "plane", "trial", "datetime", "self_posture", "self_aware", "head_fwd_deg", "trunk_fwd_deg", "shoulder_tilt_deg", "pelvis_tilt_deg", "trunk_lat_pct", "head_lat_pct",
+  const head = ["id", "week", "plane", "trial", "datetime", "self_posture_q1", "self_lean_q2", "self_aware_q3", "head_fwd_deg", "trunk_fwd_deg", "trunk_lean_deg_rightplus", "shoulder_tilt_deg", "pelvis_tilt_deg", "trunk_lat_pct", "head_lat_pct",
     "guide_aligned", "attempts", "elapsed_sec", "session_min", "phone_roll_deg", "phone_pitch_deg", "body_orient_deg", "body_height_pct", "camera_side", "app_version"];
   const rows = [head.join(",")];
-  eachShot((id, w, s, x) => rows.push([id, w, x.plane, x.trial, x.time, s.selfPosture, s.selfAware, x.m.headFwd, x.m.trunkFwd, x.m.shoulder, x.m.pelvis, x.m.trunkLat, x.m.headLat,
+  eachShot((id, w, s, x) => rows.push([id, w, x.plane, x.trial, x.time, s.selfPosture, s.selfLean, s.selfAware, x.m.headFwd, x.m.trunkFwd, x.m.trunkLean, x.m.shoulder, x.m.pelvis, x.m.trunkLat, x.m.headLat,
     x.aligned ? 1 : 0, x.attempts, x.elapsedSec, s.start && s.end ? ((s.end - s.start) / 60000).toFixed(2) : "", x.roll, x.pitch, x.orient, x.bodyPct, x.side, VERSION].map(csvCell).join(",")));
   if (rows.length === 1) { showMsg("まだデータがありません", 1500); return; }
   download(`posture_angles_${stamp()}.csv`, rows.join("\n"));
@@ -699,6 +714,26 @@ function figure(n) {
     <circle cx="${f(hd.x + 13)}" cy="${f(hd.y + 2)}" r="4" fill="#222"/></svg>`;
 }
 $("figs").innerHTML = [0, 1, 2, 3, 4].map(n => `<div>${figure(n)}<div>${n + 1}</div></div>`).join("");
+
+/* ---------- 問2の図（うしろから見た姿。図の右＝本人の右） ---------- */
+function backFigure(i) {
+  // i=0〜4：左に大きく、左に少し、まっすぐ、右に少し、右に大きく
+  const t = [-16, -7, 0, 7, 16][i] * Math.PI / 180;
+  const f = v => v.toFixed(1);
+  const hip = {x: 50, y: 126};
+  const sh = {x: hip.x + 56 * Math.sin(t), y: hip.y - 56 * Math.cos(t)};
+  const hd = {x: sh.x + 26 * Math.sin(t * 1.2), y: sh.y - 26 * Math.cos(t * 1.2)};
+  const px = Math.cos(t) * 20, py = Math.sin(t) * 20; // 肩の横線（体幹に直交）
+  return `<svg viewBox="0 0 100 210" role="img" aria-label="${LEAN_LABELS[i]}"><g stroke="#222" stroke-linecap="round" fill="none">
+    <line x1="40" y1="198" x2="43" y2="${hip.y}" stroke-width="8"/><line x1="60" y1="198" x2="57" y2="${hip.y}" stroke-width="8"/>
+    <line x1="38" y1="${hip.y}" x2="62" y2="${hip.y}" stroke-width="8"/>
+    <line x1="${hip.x}" y1="${hip.y}" x2="${f(sh.x)}" y2="${f(sh.y)}" stroke-width="12"/>
+    <line x1="${f(sh.x - px)}" y1="${f(sh.y - py)}" x2="${f(sh.x + px)}" y2="${f(sh.y + py)}" stroke-width="8"/>
+    <line x1="${f(sh.x)}" y1="${f(sh.y)}" x2="${f(hd.x)}" y2="${f(hd.y)}" stroke-width="6"/></g>
+    <circle cx="${f(hd.x)}" cy="${f(hd.y)}" r="13" fill="#222"/>
+    <line x1="50" y1="20" x2="50" y2="204" stroke="#999" stroke-width="1" stroke-dasharray="3 3"/></svg>`;
+}
+$("figsLean").innerHTML = [0, 1, 2, 3, 4].map(i => `<div>${backFigure(i)}<div>${i + 1}</div><div style="font-weight:400;font-size:13px">${["左に大きく", "左に少し", "まっすぐ", "右に少し", "右に大きく"][i]}</div></div>`).join("");
 
 renderHome();
 </script>
